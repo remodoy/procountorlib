@@ -1,5 +1,6 @@
 import copy
 import unittest
+from decimal import Decimal
 from unittest import mock
 
 import requests
@@ -12,6 +13,8 @@ from procountorlib.procountorlib import (
     CheckingEvent,
     CompanyBankAccountBasicInfo,
     Currency,
+    DefaultDimension,
+    DefaultDimensionItem,
     ProcountorAPIClient,
     ProcountorAPIException,
 )
@@ -19,6 +22,7 @@ from procountorlib.procountorlib import (
 API_URL = "https://api.example.test/api"
 
 FORBIDDEN = {"errors": [{"status": 403, "field": "", "message": "Forbidden"}]}
+NOT_FOUND = {"errors": [{"status": 404, "field": "", "message": "Not found"}]}
 
 BANK_ACCOUNT = {
     "id": 101,
@@ -32,6 +36,24 @@ BANK_ACCOUNT = {
     "status": "ACTIVE",
     "orderNo": 1,
     "version": "2026-12-11T09:30:00.000+02:00",
+}
+
+DEFAULT_DIMENSION = {
+    "id": 7,
+    "name": "Kustannuspaikka",
+    "items": [
+        {"id": 71, "codeName": "Myynti", "percent": 60.5, "status": True},
+        {"id": 72, "codeName": "Tuotanto", "percent": 39.5, "status": True},
+    ],
+}
+
+DEFAULT_DIMENSION_LIST_ITEM = {
+    "id": 7,
+    "name": "Kustannuspaikka",
+    "items": [
+        {"id": 71, "codeName": "Myynti", "percent": 60.5},
+        {"id": 72, "codeName": "Tuotanto", "percent": 39.5},
+    ],
 }
 
 
@@ -198,6 +220,110 @@ class CheckingEventTest(unittest.TestCase):
     def test_round_trip(self):
         self.assertEqual(CheckingEvent.from_dict({"comment": "OK"}).as_dict(), {"comment": "OK"})
         self.assertEqual(CheckingEvent().as_dict(), {})
+
+
+class ProductDefaultDimensionsTest(ClientCallTest):
+    def test_get_default_dimensions(self):
+        basic = {"id": 8, "name": "Projekti", "items": [{"id": 81, "codeName": "P1", "percent": 100}]}
+        empty = {"id": 9, "name": "Henkilö", "items": []}
+        self.respond("GET", "/products/12/defaults/dimensions", 200, [DEFAULT_DIMENSION_LIST_ITEM, basic, empty])
+
+        dimensions = self.client.get_product_default_dimensions(12)
+
+        self.assertEqual(self.requests[0]["url"], API_URL + "/products/12/defaults/dimensions")
+        self.assertEqual([d.id for d in dimensions], [7, 8, 9])
+        first = dimensions[0]
+        self.assertIsInstance(first, DefaultDimension)
+        self.assertEqual(first.name, "Kustannuspaikka")
+        self.assertEqual([i.id for i in first.items], [71, 72])
+        self.assertEqual(first.items[0].code_name, "Myynti")
+        self.assertEqual(first.items[0].percent, Decimal("60.5"))
+        self.assertIsInstance(first.items[0].percent, Decimal)
+        self.assertIsNone(first.items[0].status)
+        self.assertIsNone(first.items[0].description)
+        self.assertEqual(first.as_dict(), DEFAULT_DIMENSION_LIST_ITEM)
+        self.assertEqual(dimensions[1].items[0].percent, Decimal("100"))
+        self.assertIsInstance(dimensions[1].items[0].percent, Decimal)
+        self.assertEqual(dimensions[1].as_dict(), basic)
+        self.assertEqual(dimensions[2].items, [])
+
+    def test_get_default_dimension(self):
+        self.respond("GET", "/products/12/defaults/dimensions/7", 200, DEFAULT_DIMENSION)
+
+        dimension = self.client.get_product_default_dimension(12, 7)
+
+        self.assertEqual(self.requests[0]["url"], API_URL + "/products/12/defaults/dimensions/7")
+        self.assertEqual(dimension.as_dict(), DEFAULT_DIMENSION)
+
+    def test_put_default_dimension(self):
+        self.respond("PUT", "/products/12/defaults/dimensions/7", 200, DEFAULT_DIMENSION)
+        dimension = DefaultDimension(id=7, items=[
+            DefaultDimensionItem(code_name="Myynti", percent=Decimal("60.5")),
+            DefaultDimensionItem(code_name="Tuotanto", percent=Decimal("39.5")),
+        ])
+
+        updated = self.client.put_product_default_dimension(12, dimension)
+
+        self.assertEqual(self.requests[0]["method"], "PUT")
+        self.assertEqual(self.requests[0]["url"], API_URL + "/products/12/defaults/dimensions/7")
+        self.assertEqual(self.requests[0]["body"], {
+            "id": 7,
+            "items": [
+                {"codeName": "Myynti", "percent": 60.5},
+                {"codeName": "Tuotanto", "percent": 39.5},
+            ],
+        })
+        self.assertEqual(updated.name, "Kustannuspaikka")
+        self.assertEqual(updated.items[0].id, 71)
+
+    def test_get_default_dimensions_error_response(self):
+        self.respond("GET", "/products/12/defaults/dimensions", 403, FORBIDDEN)
+        with self.assertRaises(ProcountorAPIException) as context:
+            self.client.get_product_default_dimensions(12)
+        self.assertIn("(403)", str(context.exception))
+
+    def test_get_default_dimension_error_response(self):
+        self.respond("GET", "/products/12/defaults/dimensions/9", 404, NOT_FOUND)
+        with self.assertRaises(ProcountorAPIException) as context:
+            self.client.get_product_default_dimension(12, 9)
+        self.assertIn("(404)", str(context.exception))
+
+    def test_put_default_dimension_error_response(self):
+        self.respond("PUT", "/products/12/defaults/dimensions/9", 404, NOT_FOUND)
+        dimension = DefaultDimension(id=9, items=[DefaultDimensionItem(code_name="X", percent=Decimal("100"))])
+        with self.assertRaises(ProcountorAPIException) as context:
+            self.client.put_product_default_dimension(12, dimension)
+        self.assertIn("(404)", str(context.exception))
+
+    def test_unexpected_status(self):
+        dimension = DefaultDimension(id=7, items=[])
+        calls = (
+            (lambda: self.client.get_product_default_dimensions(12),
+             "Failed to get default dimensions of product 12: "),
+            (lambda: self.client.get_product_default_dimension(12, 7),
+             "Failed to get default dimension 7 of product 12: "),
+            (lambda: self.client.put_product_default_dimension(12, dimension),
+             "Failed to update default dimension 7 of product 12: "),
+        )
+        for call, message in calls:
+            with self.subTest(message=message):
+                self.respond("GET", "/products/12/defaults/dimensions", 204, None)
+                with self.assertRaises(ProcountorAPIException) as context:
+                    call()
+                self.assertIn(message, str(context.exception))
+
+
+class DefaultDimensionItemTest(unittest.TestCase):
+    def test_percent_is_decimal(self):
+        for percent, expected in ((100, Decimal("100")), (60.5, Decimal("60.5")), (39.4, Decimal("39.4"))):
+            with self.subTest(percent=percent):
+                item = DefaultDimensionItem.from_dict({"codeName": "Myynti", "percent": percent})
+                self.assertIsInstance(item.percent, Decimal)
+                self.assertEqual(item.percent, expected)
+
+    def test_description(self):
+        data = {"id": 71, "codeName": "Myynti", "percent": 100, "status": True, "description": "Myyntiosasto"}
+        self.assertEqual(DefaultDimensionItem.from_dict(data).as_dict(), data)
 
 
 if __name__ == "__main__":
