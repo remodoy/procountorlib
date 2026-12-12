@@ -9,6 +9,7 @@ from procountorlib.procountorlib import (
     BankAccountAlias,
     BankAccountAliasType,
     BankAccountStatus,
+    CheckingEvent,
     CompanyBankAccountBasicInfo,
     Currency,
     ProcountorAPIClient,
@@ -158,6 +159,45 @@ class GetBankAccountsTest(ClientCallTest):
         with self.assertRaises(ProcountorAPIException) as context:
             self.client.get_bank_accounts()
         self.assertIn("(403)", str(context.exception))
+
+
+class ApproveInvoiceTest(ClientCallTest):
+    def test_approve_without_comment(self):
+        self.respond("PUT", "/invoices/55/approve", 200, {"message": "Invoice approved"})
+
+        info = self.client.approve_invoice(55)
+
+        self.assertEqual(self.requests[0]["method"], "PUT")
+        self.assertEqual(self.requests[0]["url"], API_URL + "/invoices/55/approve")
+        self.assertEqual(self.requests[0]["params"], {})
+        self.assertIsNone(self.requests[0]["body"])
+        self.assertEqual(info.message, "Invoice approved")
+
+    def test_approve_with_comment_and_inventory_update(self):
+        self.respond("PUT", "/invoices/55/approve", 200, {"message": "Invoice approved"})
+
+        self.client.approve_invoice(55, CheckingEvent(comment="Tarkistettu"), update_inventory=True)
+
+        self.assertEqual(self.requests[0]["params"], {"updateInventory": "true"})
+        self.assertEqual(self.requests[0]["body"], {"comment": "Tarkistettu"})
+
+    def test_error_response(self):
+        self.respond("PUT", "/invoices/55/approve", 403, FORBIDDEN)
+        with self.assertRaises(ProcountorAPIException) as context:
+            self.client.approve_invoice(55)
+        self.assertIn("(403)", str(context.exception))
+
+    def test_unexpected_status(self):
+        self.respond("PUT", "/invoices/55/approve", 204, None)
+        with self.assertRaises(ProcountorAPIException) as context:
+            self.client.approve_invoice(55)
+        self.assertEqual(str(context.exception), "Approving invoice 55 failed with status 204")
+
+
+class CheckingEventTest(unittest.TestCase):
+    def test_round_trip(self):
+        self.assertEqual(CheckingEvent.from_dict({"comment": "OK"}).as_dict(), {"comment": "OK"})
+        self.assertEqual(CheckingEvent().as_dict(), {})
 
 
 if __name__ == "__main__":

@@ -1390,6 +1390,26 @@ class InfoMessage(ProcountorAPIObject):
         )
 
 
+class CheckingEvent(ProcountorAPIObject):
+    """
+    Verification or approval event of an invoice.
+    """
+    def __init__(self, comment: Optional[str] = None):
+        self.comment: Optional[str] = comment
+
+    def as_dict(self) -> typing.Dict:
+        data = {}
+        if self.comment is not None:
+            data["comment"] = self.comment
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, typing.Any]) -> "CheckingEvent":
+        return cls(
+            comment=data.get("comment", None)
+        )
+
+
 class CompanySettings(ProcountorAPIObject):
     def __init__(
         self,
@@ -5575,6 +5595,28 @@ class ProcountorAPIClient(object):
         res = self.put("/invoices/{}/sendToCirculation".format(invoice_id))
         if res.status_code != 200:
             raise ProcountorAPIException("Send to circulation failed with status %d", res.status_code)
+        return InfoMessage.from_dict(res.json())
+
+    def approve_invoice(
+        self,
+        invoice_id: int,
+        checking_event: Optional[CheckingEvent] = None,
+        update_inventory: bool = False,
+    ) -> InfoMessage:
+        """
+        Approve invoice
+        :param invoice_id: Invoice id to approve
+        :param checking_event: optional approval comment, ignored for sales invoices
+        :param update_inventory: update inventory management
+        :return: InfoMessage object
+        """
+        params = {}
+        if update_inventory:
+            params["updateInventory"] = "true"
+        data = checking_event.as_dict() if checking_event else None
+        res = self.put(f"/invoices/{invoice_id}/approve", params=params, json=data)
+        if res.status_code != 200:
+            raise ProcountorAPIException(f"Approving invoice {invoice_id} failed with status {res.status_code}")
         return InfoMessage.from_dict(res.json())
 
     def get_paginated(self, path, params=None) -> List[Dict]:
