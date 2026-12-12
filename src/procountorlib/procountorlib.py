@@ -2881,6 +2881,96 @@ class Dimension(ProcountorAPIObject):
         return cls(**params)
 
 
+class DefaultDimensionItem(ProcountorAPIObject):
+    """
+    Dimension item of a product default dimension with its share in percent.
+    The item is identified by code_name; id is the id of this default
+    dimension entry, not of the dimension item, and changes on every update.
+    """
+    def __init__(
+        self,
+        code_name: str,
+        percent: Decimal,
+        id: typing.Optional[int] = None,
+        status: typing.Optional[bool] = None,
+        description: typing.Optional[str] = None,
+    ):
+        self.id: typing.Optional[int] = id
+        self.code_name: str = code_name
+        self.percent: Decimal = percent
+        self.status: typing.Optional[bool] = status
+        self.description: typing.Optional[str] = description
+
+    def as_dict(self) -> typing.Dict:
+        data = {
+            "codeName": self.code_name,
+            "percent": self.percent,
+        }
+
+        if self.id is not None:
+            data["id"] = self.id
+        if self.status is not None:
+            data["status"] = self.status
+        if self.description is not None:
+            data["description"] = self.description
+
+        return data
+
+    @classmethod
+    def from_dict(cls, data) -> "DefaultDimensionItem":
+        params = {
+            "code_name": data["codeName"],
+            "percent": Decimal(str(data["percent"])),
+        }
+
+        if "id" in data:
+            params["id"] = data["id"]
+        if "status" in data:
+            params["status"] = data["status"]
+        if "description" in data:
+            params["description"] = data["description"]
+
+        return cls(**params)
+
+
+class DefaultDimension(ProcountorAPIObject):
+    """
+    Default dimension of a product: the dimension and its items with percents.
+    """
+    def __init__(
+        self,
+        id: int,
+        items: typing.List[DefaultDimensionItem],
+        name: typing.Optional[str] = None,
+    ):
+        self.id: int = id
+        self.name: typing.Optional[str] = name
+        self.items: typing.List[DefaultDimensionItem] = items
+
+    def as_dict(self) -> typing.Dict:
+        data = {
+            "id": self.id,
+            "items": [item.as_dict() for item in self.items],
+        }
+
+        if self.name is not None:
+            data["name"] = self.name
+
+        return data
+
+    @classmethod
+    def from_dict(cls, data) -> "DefaultDimension":
+        params = {
+            "id": data["id"],
+            "items": [DefaultDimensionItem.from_dict(item) for item in data.get("items") or []],
+        }
+
+        if "name" in data:
+            params["name"] = data["name"]
+
+        return cls(**params)
+
+
 class LedgerAttachment(ProcountorAPIObject):
     def __init__(
         self,
@@ -5764,6 +5854,55 @@ class ProcountorAPIClient(object):
             raise ProcountorAPIException("Failed to create product group: %s", result.content)
         response = result.json()
         return ProductGroup.from_dict(response)
+
+    def get_product_default_dimensions(self, product_id: int) -> List[DefaultDimension]:
+        """
+        Get default dimensions of a product
+        :param product_id: Product id
+        :return: list of DefaultDimension objects
+        """
+        response = self.get(f"/products/{product_id}/defaults/dimensions")
+        if response.status_code != 200:
+            raise ProcountorAPIException(
+                f"Failed to get default dimensions of product {product_id}: {response.content}"
+            )
+        return [DefaultDimension.from_dict(item) for item in response.json(use_decimal=True)]
+
+    def get_product_default_dimension(self, product_id: int, dimension_id: int) -> DefaultDimension:
+        """
+        Get one default dimension of a product
+        :param product_id: Product id
+        :param dimension_id: Dimension id
+        :return: DefaultDimension object
+        """
+        response = self.get(f"/products/{product_id}/defaults/dimensions/{dimension_id}")
+        if response.status_code != 200:
+            raise ProcountorAPIException(
+                f"Failed to get default dimension {dimension_id} of product {product_id}: {response.content}"
+            )
+        return DefaultDimension.from_dict(response.json(use_decimal=True))
+
+    def put_product_default_dimension(
+        self,
+        product_id: int,
+        default_dimension: DefaultDimension,
+    ) -> DefaultDimension:
+        """
+        Update one default dimension of a product
+        :param product_id: Product id
+        :param default_dimension: Default dimension to update, identified by its id
+        :return: Updated DefaultDimension object
+        """
+        response = self.put(
+            f"/products/{product_id}/defaults/dimensions/{default_dimension.id}",
+            json=default_dimension.as_dict(),
+        )
+        if response.status_code != 200:
+            raise ProcountorAPIException(
+                f"Failed to update default dimension {default_dimension.id} of product {product_id}: "
+                f"{response.content}"
+            )
+        return DefaultDimension.from_dict(response.json(use_decimal=True))
 
     def get_business_partner(self, partner_id: int) -> BusinessPartner:
         """
