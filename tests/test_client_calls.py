@@ -118,6 +118,20 @@ class GetBankAccountsTest(ClientCallTest):
         self.assertEqual(accounts[1].currency, Currency.SEK)
         self.assertEqual(accounts[1].status, BankAccountStatus.INACTIVE)
 
+    def test_currencies_outside_iso_list(self):
+        self.respond("GET", "/bankaccounts", 200, {
+            "results": [
+                BANK_ACCOUNT,
+                dict(BANK_ACCOUNT, id=102, currency="CNH"),
+                dict(BANK_ACCOUNT, id=103, currency="FIM"),
+            ],
+            "meta": {"pageNumber": 0, "pageSize": 200, "resultCount": 3},
+        })
+
+        accounts = self.client.get_bank_accounts()
+
+        self.assertEqual([a.currency for a in accounts], [Currency.EUR, Currency.CNH, Currency.FIM])
+
     def test_associated_accounts(self):
         aliases = [
             {"type": "BANKGIRO", "accountNumber": "123-4567"},
