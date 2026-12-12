@@ -54,7 +54,7 @@ class BankReferenceCodeType(Enum):
 
 class Unit(Enum):
     CM = "CM"
-    LOT = ("LOT",)
+    LOT = "LOT"
     GRAM = "GRAM"
     HOUR = "HOUR"
     PERSON = "PERSON"
