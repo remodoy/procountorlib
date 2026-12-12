@@ -1013,6 +1013,17 @@ class DimensionItemStatus(Enum):
     PASSIVE = "P"
 
 
+class BankAccountStatus(Enum):
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+
+
+class BankAccountAliasType(Enum):
+    BANKGIRO = "BANKGIRO"
+    KREDITOR = "KREDITOR"
+    PLUSGIRO = "PLUSGIRO"
+
+
 class LedgerReceiptVATType(Enum):
     PURCHASE = "PURCHASE"
     SALES = "SALES"
@@ -4892,6 +4903,121 @@ class LedgerAccount(ProcountorAPIObject):
         return cls(**params)
 
 
+class BankAccountAlias(ProcountorAPIObject):
+    """
+    Associated account number of a company bank account, such as a Bankgiro
+    or Plusgiro number.
+    """
+    def __init__(
+        self,
+        type: BankAccountAliasType,
+        account_number: str,
+    ):
+        self.type: BankAccountAliasType = type
+        self.account_number: str = account_number
+
+    def as_dict(self) -> typing.Dict:
+        return {
+            "type": self.type.value,
+            "accountNumber": self.account_number,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, typing.Any]) -> "BankAccountAlias":
+        return cls(
+            type=BankAccountAliasType(data["type"]),
+            account_number=data["accountNumber"],
+        )
+
+
+class CompanyBankAccountBasicInfo(ProcountorAPIObject):
+    """
+    Bank account of the company, as listed by GET /bankaccounts.
+    """
+    def __init__(
+        self,
+        iban: str,
+        currency: Currency,
+        default_for_invoice: bool,
+        default_for_payment: bool,
+        status: BankAccountStatus,
+        id: Optional[int] = None,
+        account_number: Optional[str] = None,
+        bic: Optional[str] = None,
+        bank_name: Optional[str] = None,
+        order_no: Optional[int] = None,
+        associated_accounts: Optional[List[BankAccountAlias]] = None,
+        version: Optional[str] = None,
+    ):
+        self.id: Optional[int] = id
+        self.account_number: Optional[str] = account_number
+        self.iban: str = iban
+        self.bic: Optional[str] = bic
+        self.bank_name: Optional[str] = bank_name
+        self.currency: Currency = currency
+        self.default_for_invoice: bool = default_for_invoice
+        self.default_for_payment: bool = default_for_payment
+        self.status: BankAccountStatus = status
+        self.order_no: Optional[int] = order_no
+        self.associated_accounts: Optional[List[BankAccountAlias]] = associated_accounts
+        self.version: Optional[str] = version
+
+    def as_dict(self) -> typing.Dict:
+        data = {
+            "iban": self.iban,
+            "currency": self.currency.value,
+            "defaultForInvoice": self.default_for_invoice,
+            "defaultForPayment": self.default_for_payment,
+            "status": self.status.value,
+        }
+
+        if self.id is not None:
+            data["id"] = self.id
+        if self.account_number is not None:
+            data["accountNumber"] = self.account_number
+        if self.bic is not None:
+            data["bic"] = self.bic
+        if self.bank_name is not None:
+            data["bankName"] = self.bank_name
+        if self.order_no is not None:
+            data["orderNo"] = self.order_no
+        if self.associated_accounts is not None:
+            data["associatedAccounts"] = [alias.as_dict() for alias in self.associated_accounts]
+        if self.version is not None:
+            data["version"] = self.version
+
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, typing.Any]) -> "CompanyBankAccountBasicInfo":
+        params = {
+            "iban": data["iban"],
+            "currency": Currency(data["currency"]),
+            "default_for_invoice": data["defaultForInvoice"],
+            "default_for_payment": data["defaultForPayment"],
+            "status": BankAccountStatus(data["status"]),
+        }
+
+        if "id" in data:
+            params["id"] = data["id"]
+        if "accountNumber" in data:
+            params["account_number"] = data["accountNumber"]
+        if "bic" in data:
+            params["bic"] = data["bic"]
+        if "bankName" in data:
+            params["bank_name"] = data["bankName"]
+        if "orderNo" in data:
+            params["order_no"] = data["orderNo"]
+        if data.get("associatedAccounts") is not None:
+            params["associated_accounts"] = [
+                BankAccountAlias.from_dict(alias) for alias in data["associatedAccounts"]
+            ]
+        if "version" in data:
+            params["version"] = data["version"]
+
+        return cls(**params)
+
+
 class ProcountorAPIClient(object):
     def __init__(
         self,
@@ -5866,3 +5992,17 @@ class ProcountorAPIClient(object):
         if response.status_code != 200:
             raise ProcountorAPIException("Failed to get company info: %s", response.content)
         return Company.from_dict(response.json(use_decimal=True))
+
+    def get_bank_accounts(self) -> List[CompanyBankAccountBasicInfo]:
+        """
+        GET /bankaccounts
+        Returns bank accounts of the currently logged in company.
+        :return: list of CompanyBankAccountBasicInfo objects
+        """
+        params = {
+            "size": 200,
+        }
+        return [
+            CompanyBankAccountBasicInfo.from_dict(item)
+            for item in self.get_paginated("/bankaccounts", params=params)
+        ]
