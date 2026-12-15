@@ -183,29 +183,46 @@ class InvoiceTest(unittest.TestCase):
         self.assertIsNone(invoice.delivery_address.name)
         self.assertEqual(invoice.delivery_address.city, "Helsinki")
 
-    def test_purchase_invoice_without_language(self):
-        # Procountor returns purchase invoices without language
-        data = invoice_data(
-            type="PURCHASE_INVOICE",
-            paymentInfo={
-                "paymentMethod": "FOREIGN_PAYMENT",
-                "currency": "EUR",
-                "bankAccount": {"accountNumber": "AT922011184090155600", "bic": "GIBAATWWXXX"},
-                "dueDate": "2026-12-12",
-                "currencyRate": 1.0,
-                "paymentTermPercentage": 0.0,
-            },
-        )
-        del data["language"]
-        invoice = Invoice.from_dict(data)
-        self.assertEqual(invoice.invoice_type, InvoiceType.PURCHASE_INVOICE)
-        self.assertIsNone(invoice.language)
+    def test_other_than_sales_invoice_without_language(self):
+        # Procountor returns language for sales invoices only
+        for invoice_type in ("PURCHASE_INVOICE", "TRAVEL_INVOICE", "BILL_OF_CHARGES"):
+            for language in ("missing", None):
+                with self.subTest(invoice_type=invoice_type, language=language):
+                    data = invoice_data(type=invoice_type, paymentInfo=copy.deepcopy(PAYMENT_INFO))
+                    if language == "missing":
+                        del data["language"]
+                    else:
+                        data["language"] = language
+                    invoice = Invoice.from_dict(data)
+                    self.assertEqual(invoice.invoice_type, InvoiceType(invoice_type))
+                    self.assertIsNone(invoice.language)
+                    self.assertNotIn("language", invoice.as_dict())
 
     def test_sales_invoice_requires_language(self):
-        data = invoice_data()
-        del data["language"]
-        with self.assertRaises(ProcountorAPIException):
-            Invoice.from_dict(data)
+        for language in ("missing", None):
+            with self.subTest(language=language):
+                data = invoice_data()
+                if language == "missing":
+                    del data["language"]
+                else:
+                    data["language"] = language
+                with self.assertRaises(ProcountorAPIException):
+                    Invoice.from_dict(data)
+
+    def test_invalid_language(self):
+        for invoice_type in (InvoiceType.SALES_INVOICE, InvoiceType.PURCHASE_INVOICE):
+            with self.subTest(invoice_type=invoice_type):
+                fetched = Invoice.from_dict(invoice_data(paymentInfo=copy.deepcopy(PAYMENT_INFO)))
+                with self.assertRaises(ProcountorAPIException):
+                    Invoice(
+                        date=fetched.date,
+                        rows=[],
+                        vat_status=1,
+                        extra_info=None,
+                        payment_info=fetched.payment_info,
+                        invoice_type=invoice_type,
+                        language="FINNISH",
+                    )
 
     def test_due_date_is_date(self):
         # A fetched invoice can be turned back to a request

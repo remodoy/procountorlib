@@ -2371,8 +2371,8 @@ class Invoice(ProcountorAPIObject):
         self.order_number = order_number
         self.notes = notes
         self.language = language
-        # Procountor returns purchase invoices without language
-        language_optional = self.invoice_type == InvoiceType.PURCHASE_INVOICE and self.language is None
+        # Procountor requires language for sales invoices only, it returns other invoices without it
+        language_optional = self.invoice_type != InvoiceType.SALES_INVOICE and self.language is None
         if not language_optional and not isinstance(self.language, InvoiceLanguage):
             raise ProcountorAPIException(
                 "Invalid language type: {}".format(self.language)
@@ -2436,7 +2436,7 @@ class Invoice(ProcountorAPIObject):
             counter_party = InvoiceCounterParty.from_dict(data["counterParty"])
         if not _is_empty_address(data.get("deliveryAddress")):
             delivery_address = InvoicePhysicalAddress.from_dict(data["deliveryAddress"])
-        if "language" in data:
+        if data.get("language") is not None:
             language = InvoiceLanguage(data["language"])
         return cls(
             id=data["id"],
