@@ -2045,7 +2045,7 @@ class InvoicePaymentInfo(ProcountorAPIObject):
         return cls(
             payment_method=PaymentMethod(data["paymentMethod"]),
             currency=Currency(data["currency"]),
-            due_date=data["dueDate"],
+            due_date=datetime.strptime(data["dueDate"], "%Y-%m-%d").date(),
             clearing_code=data.get("clearingCode", None),
             bank_account=bank_account,
             bank_reference_code=data.get("bankReferenceCode", None),
@@ -2225,9 +2225,15 @@ class InvoiceRow(ProcountorAPIObject):
             product_code=data.get("productCode", None),
             vat_status=data.get("vatStatus", None),
             comment=data.get("comment", None),
-            start_date=data.get("startDate", None),
-            end_date=data.get("endDate", None),
+            start_date=cls._parse_date(data.get("startDate", None)),
+            end_date=cls._parse_date(data.get("endDate", None)),
         )
+
+    @staticmethod
+    def _parse_date(value):
+        if not value:
+            return None
+        return datetime.strptime(value, "%Y-%m-%d").date()
 
 
 class AttachmentMetadata(ProcountorAPIObject):
