@@ -1,6 +1,7 @@
 import copy
 import logging
 import unittest
+from datetime import date
 from unittest import mock
 
 from procountorlib.procountorlib import (
@@ -24,6 +25,16 @@ COMPLETE_ADDRESS = {
     "city": "Helsinki",
     "country": "FINLAND",
     "subdivision": "Uusimaa",
+}
+
+
+PAYMENT_INFO = {
+    "paymentMethod": "FOREIGN_PAYMENT",
+    "currency": "EUR",
+    "bankAccount": {"accountNumber": "AT922011184090155600", "bic": "GIBAATWWXXX"},
+    "dueDate": "2026-12-12",
+    "currencyRate": 1.0,
+    "paymentTermPercentage": 0.0,
 }
 
 
@@ -195,6 +206,32 @@ class InvoiceTest(unittest.TestCase):
         del data["language"]
         with self.assertRaises(ProcountorAPIException):
             Invoice.from_dict(data)
+
+    def test_due_date_is_date(self):
+        # A fetched invoice can be turned back to a request
+        invoice = Invoice.from_dict(invoice_data(paymentInfo=copy.deepcopy(PAYMENT_INFO)))
+        self.assertEqual(invoice.payment_info.due_date, date(2026, 12, 12))
+        self.assertEqual(invoice.as_dict()["paymentInfo"]["dueDate"], "2026-12-12")
+
+    def test_row_period_is_dates(self):
+        row = {
+            "product": "Huolto",
+            "quantity": 1,
+            "unit": "PIECE",
+            "unitPrice": 100,
+            "discountPercent": 0,
+            "vatPercent": 25.5,
+        }
+        period = dict(row, startDate="2026-12-01", endDate="2026-12-31")
+        invoice = Invoice.from_dict(invoice_data(invoiceRows=[row, period]))
+        self.assertIsNone(invoice.rows[0].start_date)
+        self.assertIsNone(invoice.rows[0].end_date)
+        self.assertEqual(invoice.rows[1].start_date, date(2026, 12, 1))
+        self.assertEqual(invoice.rows[1].end_date, date(2026, 12, 31))
+        rows = invoice.as_dict()["invoiceRows"]
+        self.assertNotIn("startDate", rows[0])
+        self.assertEqual(rows[1]["startDate"], "2026-12-01")
+        self.assertEqual(rows[1]["endDate"], "2026-12-31")
 
 
 class GetBusinessPartnerTest(unittest.TestCase):
