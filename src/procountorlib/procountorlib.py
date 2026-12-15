@@ -2365,7 +2365,9 @@ class Invoice(ProcountorAPIObject):
         self.order_number = order_number
         self.notes = notes
         self.language = language
-        if not isinstance(self.language, InvoiceLanguage):
+        # Procountor returns purchase invoices without language
+        language_optional = self.invoice_type == InvoiceType.PURCHASE_INVOICE and self.language is None
+        if not language_optional and not isinstance(self.language, InvoiceLanguage):
             raise ProcountorAPIException(
                 "Invalid language type: {}".format(self.language)
             )

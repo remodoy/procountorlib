@@ -10,7 +10,9 @@ from procountorlib.procountorlib import (
     Country,
     Invoice,
     InvoicePhysicalAddress,
+    InvoiceType,
     ProcountorAPIClient,
+    ProcountorAPIException,
     ProcountorAPIValidationError,
 )
 
@@ -169,6 +171,30 @@ class InvoiceTest(unittest.TestCase):
         self.assertEqual(invoice.billing_address.street, "Katu 1")
         self.assertIsNone(invoice.delivery_address.name)
         self.assertEqual(invoice.delivery_address.city, "Helsinki")
+
+    def test_purchase_invoice_without_language(self):
+        # Procountor returns purchase invoices without language
+        data = invoice_data(
+            type="PURCHASE_INVOICE",
+            paymentInfo={
+                "paymentMethod": "FOREIGN_PAYMENT",
+                "currency": "EUR",
+                "bankAccount": {"accountNumber": "AT922011184090155600", "bic": "GIBAATWWXXX"},
+                "dueDate": "2026-12-12",
+                "currencyRate": 1.0,
+                "paymentTermPercentage": 0.0,
+            },
+        )
+        del data["language"]
+        invoice = Invoice.from_dict(data)
+        self.assertEqual(invoice.invoice_type, InvoiceType.PURCHASE_INVOICE)
+        self.assertIsNone(invoice.language)
+
+    def test_sales_invoice_requires_language(self):
+        data = invoice_data()
+        del data["language"]
+        with self.assertRaises(ProcountorAPIException):
+            Invoice.from_dict(data)
 
 
 class GetBusinessPartnerTest(unittest.TestCase):
