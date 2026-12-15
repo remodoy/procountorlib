@@ -328,10 +328,6 @@ class DefaultDimensionItemTest(unittest.TestCase):
         self.assertEqual(DefaultDimensionItem.from_dict(data).as_dict(), data)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PostAttachmentTest(ClientCallTest):
     def test_returns_attachment_with_id(self):
         self.respond("POST", "/attachments", 200, {
@@ -369,3 +365,7 @@ class PostAttachmentTest(ClientCallTest):
         )
         with self.assertRaises(ProcountorAPIException):
             self.client.post_attachment(metadata, b"%PDF-1.4")
+
+
+if __name__ == "__main__":
+    unittest.main()
