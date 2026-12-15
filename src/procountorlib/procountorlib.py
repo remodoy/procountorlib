@@ -2237,7 +2237,12 @@ class AttachmentMetadata(ProcountorAPIObject):
         reference_type: AttachmentReferenceType,
         reference_id: int,
         mime_type: str,
+        id: int = None,
     ):
+        """
+        :param id: Attachment id given by Procountor, None for a new attachment
+        """
+        self.id = id
         self.name = name
         self.reference_type = reference_type
         if not isinstance(self.reference_type, AttachmentReferenceType):
@@ -2255,6 +2260,16 @@ class AttachmentMetadata(ProcountorAPIObject):
             "mimeType": self.mime_type,
             "sendWithInvoice": False,
         }
+
+    @classmethod
+    def from_dict(cls, param):
+        return cls(
+            id=param.get("id", None),
+            name=param["name"],
+            reference_type=AttachmentReferenceType(param["referenceType"]),
+            reference_id=param["referenceId"],
+            mime_type=param.get("mimeType", None),
+        )
 
 
 class ExtraInfo(ProcountorAPIObject):
