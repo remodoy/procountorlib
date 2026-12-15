@@ -7,6 +7,8 @@ import requests
 import simplejson
 
 from procountorlib.procountorlib import (
+    AttachmentMetadata,
+    AttachmentReferenceType,
     BankAccountAlias,
     BankAccountAliasType,
     BankAccountStatus,
@@ -328,3 +330,42 @@ class DefaultDimensionItemTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostAttachmentTest(ClientCallTest):
+    def test_returns_attachment_with_id(self):
+        self.respond("POST", "/attachments", 200, {
+            "id": 901,
+            "name": "invoice.pdf",
+            "referenceType": "INVOICE",
+            "referenceId": 55,
+            "mimeType": "application/pdf",
+        })
+        metadata = AttachmentMetadata(
+            name="invoice.pdf",
+            reference_type=AttachmentReferenceType.INVOICE,
+            reference_id=55,
+            mime_type="application/pdf",
+        )
+
+        attachment = self.client.post_attachment(metadata, b"%PDF-1.4")
+
+        self.assertEqual(self.requests[0]["method"], "POST")
+        self.assertEqual(self.requests[0]["url"], API_URL + "/attachments")
+        self.assertIsInstance(attachment, AttachmentMetadata)
+        self.assertEqual(attachment.id, 901)
+        self.assertEqual(attachment.name, "invoice.pdf")
+        self.assertEqual(attachment.reference_type, AttachmentReferenceType.INVOICE)
+        self.assertEqual(attachment.reference_id, 55)
+        self.assertEqual(attachment.mime_type, "application/pdf")
+
+    def test_error_response(self):
+        self.respond("POST", "/attachments", 403, FORBIDDEN)
+        metadata = AttachmentMetadata(
+            name="invoice.pdf",
+            reference_type=AttachmentReferenceType.INVOICE,
+            reference_id=55,
+            mime_type="application/pdf",
+        )
+        with self.assertRaises(ProcountorAPIException):
+            self.client.post_attachment(metadata, b"%PDF-1.4")
