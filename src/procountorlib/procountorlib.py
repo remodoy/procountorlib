@@ -2057,8 +2057,8 @@ class InvoicePaymentInfo(ProcountorAPIObject):
 class BusinessPartnerPaymentInfo(ProcountorAPIObject):
     def __init__(
         self,
-        factoringContractId: int,
         payment_method: PaymentMethod,
+        factoringContractId: typing.Optional[int] = None,
         bankAccount: typing.Optional[str] = None,
         paymentTermDays: typing.Optional[str] = None,
         paymentTermPercentage: typing.Optional[Decimal] = None,
@@ -2085,10 +2085,11 @@ class BusinessPartnerPaymentInfo(ProcountorAPIObject):
 
     def as_dict(self) -> typing.Dict:
         data = {
-            "factoringContractId": self.factoringContractId,
             "payment_method": self.payment_method,
         }
 
+        if self.factoringContractId is not None:
+            data["factoringContractId"] = self.factoringContractId
         if self.bankAccount is not None:
             data["bankAccount"] = self.bankAccount
         if self.paymentTermDays is not None:
@@ -2115,10 +2116,11 @@ class BusinessPartnerPaymentInfo(ProcountorAPIObject):
     @classmethod
     def from_dict(cls, data) -> "BusinessPartnerPaymentInfo":
         params = {
-           "factoringContractId": data["factoringContractId"],
            "payment_method": data["paymentMethod"],
         }
 
+        if "factoringContractId" in data:
+            params["factoringContractId"] = data["factoringContractId"]
         if "bankAccount" in data:
             params["bankAccount"] = data["bankAccount"]
         if "paymentTermDays" in data:
