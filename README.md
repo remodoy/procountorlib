@@ -33,6 +33,25 @@ p.get_products()
 
 ```
 
+### Updating a product
+
+Procountor replaces the whole product on update, and fields that are `None` are cleared.
+Fetch the product with `get_products` right before the update, so that its other
+details are kept. `code` matches substrings, so pick the product by its id:
+
+```python
+product = next(item for item in p.get_products(code="ABC") if item.id == product_id)
+product.active = False
+p.put_product(product)
+```
+
+Notes on VAT:
+
+- If `vat` is `None`, Procountor sets it to 0.
+- Procountor rejects a sales product that has a non-zero `vat` but no `vat_status` (error 400),
+  even when neither is being changed. Some existing products may be in that state. Set the
+  correct `vat_status` on them before updating.
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
