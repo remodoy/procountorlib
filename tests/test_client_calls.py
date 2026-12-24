@@ -1,4 +1,5 @@
 import copy
+import logging
 import socket
 import threading
 import unittest
@@ -494,6 +495,20 @@ class DeleteRetryTest(unittest.TestCase):
             client.delete_product(12)
 
         self.assertEqual(received, [b"DELETE"])
+
+
+class ErrorLoggingTest(ClientCallTest):
+    def test_credentials_are_not_logged(self):
+        response = make_response("DELETE", "/products/12", 404, NOT_FOUND)
+        response.request.headers["Authorization"] = "Bearer secret-token"
+        response.request.body = "client_secret=secret-value"
+        self.responses.append(response)
+
+        with self.assertLogs(level="DEBUG") as logs, self.assertRaises(ProcountorAPIException):
+            logging.getLogger("ProcountorAPI").debug("assertLogs needs at least one message")
+            self.client.delete_product(12)
+
+        self.assertNotIn("secret-", "".join(logs.output))
 
 
 class DefaultDimensionItemTest(unittest.TestCase):

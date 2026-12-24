@@ -5330,8 +5330,6 @@ class ProcountorAPIClient(object):
         method = method or "GET"
         if response.status_code >= 400:
             human_readable_error = self._parse_procountor_error(response.content, url)
-            logger.debug(response.request.body)
-            logger.debug(response.request.headers)
             raise ProcountorAPIException(
                 "%s %s params %s failed with error (%d) %s"
                 % (method, url, parameters, response.status_code, response.content),
