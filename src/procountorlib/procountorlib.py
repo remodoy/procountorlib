@@ -2718,6 +2718,48 @@ class BusinessPartner(ProcountorAPIObject):
         return cls(**params)
 
 
+def _strip_trailing_zeros(value):
+    """
+    The API returns product numbers as 12.340000 but accepts at most two
+    decimals, zeros included. The value itself is not rounded.
+    """
+    if not isinstance(value, Decimal):
+        return value
+    value = value.normalize()
+    # normalize() turns 100 into 1E+2
+    return value.quantize(Decimal(1)) if value.as_tuple().exponent > 0 else value
+
+
+class ProductLocalization(ProcountorAPIObject):
+    """
+    Product name in one language
+    """
+    def __init__(
+        self,
+        language: typing.Optional[InvoiceLanguage] = None,
+        product_name: typing.Optional[str] = None,
+    ):
+        self.language = language
+        self.product_name = product_name
+
+    def as_dict(self) -> typing.Dict:
+        data = {}
+        if self.language is not None:
+            data["language"] = self.language.value
+        if self.product_name is not None:
+            data["productName"] = self.product_name
+        return data
+
+    @classmethod
+    def from_dict(cls, data) -> "ProductLocalization":
+        # The API requires neither field
+        language = data.get("language")
+        return cls(
+            language=InvoiceLanguage(language) if language else None,
+            product_name=data.get("productName"),
+        )
+
+
 class Product(ProcountorAPIObject):
     def __init__(
         self,
@@ -2733,7 +2775,11 @@ class Product(ProcountorAPIObject):
         vat: typing.Optional[Decimal] = None,
         default_account: typing.Optional[str] = None,
         vat_status: typing.Optional[int] = None,
-        product_group_id: typing.Optional[int] = None
+        product_group_id: typing.Optional[int] = None,
+        product_localizations: typing.Optional[List[ProductLocalization]] = None,
+        start_date: typing.Optional[date] = None,
+        end_date: typing.Optional[date] = None,
+        bookkeeping_account: typing.Optional[str] = None,
     ):
         self.id = id
         self.type = type
@@ -2748,13 +2794,18 @@ class Product(ProcountorAPIObject):
         self.vat_status = vat_status
         self.currency = currency
         self.product_group_id = product_group_id
+        self.product_localizations = product_localizations
+        # Used by TRAVEL products only
+        self.start_date = start_date
+        self.end_date = end_date
+        self.bookkeeping_account = bookkeeping_account
 
     def as_dict(self) -> typing.Dict:
         data = {
             "type": self.type.value,
             "name": self.name,
-            "discount": self.discount,
-            "price": self.price,
+            "discount": _strip_trailing_zeros(self.discount),
+            "price": _strip_trailing_zeros(self.price),
             "active": self.active,
             "currency": self.currency.value,
         }
@@ -2766,13 +2817,21 @@ class Product(ProcountorAPIObject):
         if self.unit is not None:
             data["unit"] = self.unit.value
         if self.vat is not None:
-            data["vat"] = self.vat
+            data["vat"] = _strip_trailing_zeros(self.vat)
         if self.default_account is not None:
             data["defaultAccount"] = self.default_account
         if self.vat_status is not None:
             data["vatStatus"] = self.vat_status
         if self.product_group_id:
             data["productGroupId"] = self.product_group_id
+        if self.product_localizations is not None:
+            data["productLocalizations"] = [item.as_dict() for item in self.product_localizations]
+        if self.start_date is not None:
+            data["startDate"] = self.start_date.strftime("%Y-%m-%d")
+        if self.end_date is not None:
+            data["endDate"] = self.end_date.strftime("%Y-%m-%d")
+        if self.bookkeeping_account is not None:
+            data["bookkeepingAccount"] = self.bookkeeping_account
 
         return data
 
@@ -2801,6 +2860,16 @@ class Product(ProcountorAPIObject):
             params["vat_status"] = data["vatStatus"]
         if "productGroupId" in data:
             params["product_group_id"] = data["productGroupId"]
+        if data.get("productLocalizations") is not None:
+            params["product_localizations"] = [
+                ProductLocalization.from_dict(item) for item in data["productLocalizations"]
+            ]
+        if data.get("startDate"):
+            params["start_date"] = date.fromisoformat(data["startDate"])
+        if data.get("endDate"):
+            params["end_date"] = date.fromisoformat(data["endDate"])
+        if "bookkeepingAccount" in data:
+            params["bookkeeping_account"] = data["bookkeepingAccount"]
 
         return cls(**params)
 
@@ -5205,7 +5274,13 @@ class ProcountorAPIClient(object):
         self._api_key = None
         self.state = self._generate_state()
         self.session.headers.update({"User-Agent": "Python Procountorlib"})
-        retries = Retry(total=5, backoff_factor=5)
+        # A DELETE whose response was lost may have succeeded, and a retry would
+        # then fail with 404. Failures to connect are still retried.
+        retries = Retry(
+            total=5,
+            backoff_factor=5,
+            allowed_methods=Retry.DEFAULT_ALLOWED_METHODS - {"DELETE"},
+        )
         self.session.mount("https://", HTTPAdapter(max_retries=retries))
         self.session.mount("http://", HTTPAdapter(max_retries=retries))
 
@@ -5360,6 +5435,14 @@ class ProcountorAPIClient(object):
         return self.request(
             "PUT", path, body=body, headers=headers, params=params, json=json
         )
+
+    def delete(
+        self,
+        path: str,
+        headers: Dict = None,
+        params: Dict = None,
+    ) -> requests.Response:
+        return self.request("DELETE", path, headers=headers, params=params)
 
     @staticmethod
     def get_jwt_data(token) -> Dict:
@@ -5801,6 +5884,8 @@ class ProcountorAPIClient(object):
         """
         params = {
             "size": 200,
+            # Without these, put_product would remove the localizations of a fetched product
+            "includeLocalizations": "true",
         }
         if type:
             params["type"] = type.value
@@ -5831,8 +5916,40 @@ class ProcountorAPIClient(object):
                 result.status_code, result.content
             )
             raise ProcountorAPIException("Failed to create product: %s", result.content)
-        response = result.json()
+        response = result.json(use_decimal=True)
         return Product.from_dict(response)
+
+    def put_product(
+        self,
+        product: Product
+    ) -> Product:
+        """
+        Update a product, identified by its id. The whole product is replaced:
+        fields that are None are cleared in Procountor, localizations included,
+        and a vat of None becomes 0.
+        Fetch the product with get_products, change it and pass it here.
+
+        The API rejects a SALES product that has a non-zero vat but no
+        vat_status, even when neither is being changed. Existing products can
+        be in that state; set vat_status before updating them.
+        :param product: Product to update
+        :return: Updated Product object
+        """
+        if product.id is None:
+            raise ProcountorAPIValidationError("Product id is required for update")
+        response = self.put(f"/products/{product.id}", json=product.as_dict())
+        if response.status_code != 200:
+            raise ProcountorAPIException(f"Failed to update product {product.id}: {response.content}")
+        return Product.from_dict(response.json(use_decimal=True))
+
+    def delete_product(self, product_id: int) -> None:
+        """
+        Delete a product. TRAVEL products cannot be deleted.
+        :param product_id: Product id
+        """
+        response = self.delete(f"/products/{product_id}")
+        if response.status_code != 204:
+            raise ProcountorAPIException(f"Failed to delete product {product_id}: {response.content}")
 
     def get_product_groups(
         self,
@@ -5855,10 +5972,9 @@ class ProcountorAPIClient(object):
         if name:
             params["name"] = name
         response = self.get_json("/products/groups", params=params, name="Product Groups")
-        print(response)
         return [
             ProductGroup.from_dict(item)
-            for item in response["productGroups"]
+            for item in response.get("productGroups", [])
         ]
 
     def post_product_group(
@@ -5879,6 +5995,38 @@ class ProcountorAPIClient(object):
             raise ProcountorAPIException("Failed to create product group: %s", result.content)
         response = result.json()
         return ProductGroup.from_dict(response)
+
+    def put_product_group(
+        self,
+        product_group: ProductGroup
+    ) -> ProductGroup:
+        """
+        Update the name of a product group, identified by its id.
+        The type of a group cannot be changed.
+        :param product_group: Product group to update
+        :return: Updated ProductGroup object
+        """
+        if product_group.id is None:
+            raise ProcountorAPIValidationError("Product group id is required for update")
+        # The API rejects a body that contains the id or the type, even when they are unchanged
+        response = self.put(f"/products/groups/{product_group.id}", json={"name": product_group.name})
+        if response.status_code != 200:
+            raise ProcountorAPIException(
+                f"Failed to update product group {product_group.id}: {response.content}"
+            )
+        return ProductGroup.from_dict(response.json())
+
+    def delete_product_group(self, product_group_id: int) -> None:
+        """
+        Delete a product group. A group that contains products and TRAVEL
+        groups cannot be deleted.
+        :param product_group_id: Product group id
+        """
+        response = self.delete(f"/products/groups/{product_group_id}")
+        if response.status_code != 204:
+            raise ProcountorAPIException(
+                f"Failed to delete product group {product_group_id}: {response.content}"
+            )
 
     def get_product_default_dimensions(self, product_id: int) -> List[DefaultDimension]:
         """

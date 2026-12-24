@@ -1,4 +1,6 @@
 import copy
+import socket
+import threading
 import unittest
 from decimal import Decimal
 from unittest import mock
@@ -17,8 +19,14 @@ from procountorlib.procountorlib import (
     Currency,
     DefaultDimension,
     DefaultDimensionItem,
+    InvoiceLanguage,
     ProcountorAPIClient,
     ProcountorAPIException,
+    ProcountorAPIValidationError,
+    Product,
+    ProductGroup,
+    ProductLocalization,
+    ProductType,
 )
 
 API_URL = "https://api.example.test/api"
@@ -57,6 +65,32 @@ DEFAULT_DIMENSION_LIST_ITEM = {
         {"id": 72, "codeName": "Tuotanto", "percent": 39.5},
     ],
 }
+
+PRODUCT = {
+    "id": 12,
+    "type": "SALES",
+    "name": "Konsultointi",
+    "code": "K-1",
+    "unit": "HOUR",
+    "discount": 5.5,
+    "price": 12.34,
+    "vat": 25.5,
+    "active": True,
+    "defaultAccount": "3000",
+    "vatStatus": 1,
+    "currency": "EUR",
+    "productLocalizations": [
+        {"language": "ENGLISH", "productName": "Consulting"},
+        {"language": "SWEDISH", "productName": "Konsultering"},
+    ],
+    "productGroupId": 5,
+}
+
+TRAVEL_PRODUCT = dict(
+    PRODUCT, id=13, type="TRAVEL", startDate="2026-01-01", endDate="2026-12-31", bookkeepingAccount="7800",
+)
+
+PRODUCT_GROUP = {"id": 5, "name": "Palvelut", "type": "SALES"}
 
 
 def make_response(method, path, status_code, data):
@@ -313,6 +347,153 @@ class ProductDefaultDimensionsTest(ClientCallTest):
                 with self.assertRaises(ProcountorAPIException) as context:
                     call()
                 self.assertIn(message, str(context.exception))
+
+
+class ProductTest(ClientCallTest):
+    def respond_products(self, *products):
+        self.respond("GET", "/products", 200, {
+            "results": list(products),
+            "meta": {"pageNumber": 0, "pageSize": 200, "resultCount": len(products)},
+        })
+
+    def test_get_change_and_put_keeps_other_fields(self):
+        for data in (PRODUCT, TRAVEL_PRODUCT):
+            with self.subTest(type=data["type"]):
+                self.requests.clear()
+                self.respond_products(dict(data, version="2026-12-24T20:59:03"))
+                expected = dict(data, active=False, productGroupId=6)
+                self.respond("PUT", f"/products/{data['id']}", 200, expected)
+
+                product = self.client.get_products(type=ProductType(data["type"]))[0]
+                product.active = False
+                product.product_group_id = 6
+                updated = self.client.put_product(product)
+
+                self.assertEqual(self.requests[0]["params"]["includeLocalizations"], "true")
+                self.assertEqual(self.requests[1]["method"], "PUT")
+                self.assertEqual(self.requests[1]["url"], f"{API_URL}/products/{data['id']}")
+                self.assertEqual(self.requests[1]["body"], expected)
+                self.assertFalse(updated.active)
+                self.assertEqual(updated.price, Decimal("12.34"))
+                self.assertIsInstance(updated.price, Decimal)
+
+    def test_localizations(self):
+        product = Product.from_dict(PRODUCT)
+        self.assertIsInstance(product.product_localizations[0], ProductLocalization)
+        self.assertEqual(product.product_localizations[0].language, InvoiceLanguage.ENGLISH)
+        self.assertEqual(product.product_localizations[0].product_name, "Consulting")
+        product.product_localizations = None
+        self.assertNotIn("productLocalizations", product.as_dict())
+
+    def test_incomplete_localization(self):
+        localizations = [{"language": "ENGLISH"}, {"productName": "Konsultering"}]
+        self.respond_products(dict(PRODUCT, productLocalizations=localizations))
+        product = self.client.get_products()[0]
+        self.assertIsNone(product.product_localizations[0].product_name)
+        self.assertEqual(product.as_dict()["productLocalizations"], localizations)
+
+    def test_trailing_zeros_are_not_sent(self):
+        for value, expected in (("12.340000", "12.34"), ("100.000000", "100"), ("0.000000", "0"),
+                                ("12.345000", "12.345")):
+            with self.subTest(value=value):
+                number = Decimal(value)
+                data = Product.from_dict(dict(PRODUCT, price=number, discount=number, vat=number)).as_dict()
+                self.assertEqual([str(data[key]) for key in ("price", "discount", "vat")], [expected] * 3)
+
+    def test_put_without_id(self):
+        product = Product.from_dict(PRODUCT)
+        product.id = None
+        with self.assertRaises(ProcountorAPIValidationError):
+            self.client.put_product(product)
+        self.assertEqual(self.requests, [])
+
+    def test_post_returns_decimals(self):
+        self.respond("POST", "/products", 200, PRODUCT)
+        self.assertIsInstance(self.client.post_product(Product.from_dict(PRODUCT)).price, Decimal)
+
+    def test_delete(self):
+        self.respond("DELETE", "/products/12", 204, None)
+        self.assertIsNone(self.client.delete_product(12))
+        self.assertEqual(self.requests[0]["method"], "DELETE")
+        self.assertEqual(self.requests[0]["url"], API_URL + "/products/12")
+
+
+class ProductGroupTest(ClientCallTest):
+    def test_get_without_groups(self):
+        # The API leaves the key out when there are no groups
+        self.respond("GET", "/products/groups", 200, {})
+        self.assertEqual(self.client.get_product_groups(type=ProductType.PURCHASE), [])
+
+    def test_put_sends_only_name(self):
+        self.respond("PUT", "/products/groups/5", 200, PRODUCT_GROUP)
+
+        updated = self.client.put_product_group(ProductGroup.from_dict(PRODUCT_GROUP))
+
+        self.assertEqual(self.requests[0]["method"], "PUT")
+        self.assertEqual(self.requests[0]["url"], API_URL + "/products/groups/5")
+        self.assertEqual(self.requests[0]["body"], {"name": "Palvelut"})
+        self.assertEqual(updated.as_dict(), PRODUCT_GROUP)
+
+    def test_put_without_id(self):
+        with self.assertRaises(ProcountorAPIValidationError):
+            self.client.put_product_group(ProductGroup(id=None, name="Palvelut", type=ProductType.SALES))
+        self.assertEqual(self.requests, [])
+
+    def test_delete(self):
+        self.respond("DELETE", "/products/groups/5", 204, None)
+        self.assertIsNone(self.client.delete_product_group(5))
+        self.assertEqual(self.requests[0]["method"], "DELETE")
+        self.assertEqual(self.requests[0]["url"], API_URL + "/products/groups/5")
+
+
+class ProductErrorTest(ClientCallTest):
+    def test_errors(self):
+        product = Product.from_dict(PRODUCT)
+        group = ProductGroup.from_dict(PRODUCT_GROUP)
+        calls = (
+            (lambda: self.client.put_product(product), "Failed to update product 12: "),
+            (lambda: self.client.delete_product(12), "Failed to delete product 12: "),
+            (lambda: self.client.put_product_group(group), "Failed to update product group 5: "),
+            (lambda: self.client.delete_product_group(5), "Failed to delete product group 5: "),
+        )
+        for call, message in calls:
+            for status, data, expected in ((404, NOT_FOUND, "(404)"), (202, None, message)):
+                with self.subTest(message=message, status=status):
+                    self.respond("PUT", "/products", status, data)
+                    with self.assertRaises(ProcountorAPIException) as context:
+                        call()
+                    self.assertIn(expected, str(context.exception))
+
+
+class DeleteRetryTest(unittest.TestCase):
+    def test_delete_is_not_sent_again_when_response_is_lost(self):
+        server = socket.create_server(("127.0.0.1", 0))
+        received = []
+
+        def drop_connections():
+            while True:
+                try:
+                    connection, _ = server.accept()
+                except OSError:
+                    return
+                with connection:
+                    received.append(connection.recv(65536).split(b" ")[0])
+
+        thread = threading.Thread(target=drop_connections, daemon=True)
+        thread.start()
+        self.addCleanup(server.close)
+        client = ProcountorAPIClient(
+            redirect_uri="https://app.example.test/callback",
+            client_id="client-id",
+            client_secret="client-secret",
+            api_url="http://127.0.0.1:%d/api" % server.getsockname()[1],
+        )
+        client.session.trust_env = False
+
+        with self.assertLogs("ProcountorAPI", level="ERROR"), self.assertRaises(ProcountorAPIException):
+            client.delete_product(12)
+
+        self.assertEqual(received, [b"DELETE"])
 
 
 class DefaultDimensionItemTest(unittest.TestCase):
