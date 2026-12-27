@@ -1760,6 +1760,14 @@ def auto_from_dict(obj, data):
     return obj(**opts)
 
 
+def _enum_value(value):
+    """
+    Value for the API from an enum member or from the plain string that some
+    from_dict methods keep.
+    """
+    return value.value if isinstance(value, Enum) else value
+
+
 def _is_empty_address(data) -> bool:
     """
     True when an address in an API response carries no information: the key
@@ -2085,7 +2093,7 @@ class BusinessPartnerPaymentInfo(ProcountorAPIObject):
 
     def as_dict(self) -> typing.Dict:
         data = {
-            "payment_method": self.payment_method,
+            "paymentMethod": _enum_value(self.payment_method),
         }
 
         if self.factoringContractId is not None:
@@ -2101,7 +2109,7 @@ class BusinessPartnerPaymentInfo(ProcountorAPIObject):
         if self.discountPercentage is not None:
             data["discountPercentage"] = self.discountPercentage
         if self.currency is not None:
-            data["currency"] = self.currency
+            data["currency"] = _enum_value(self.currency)
         if self.deliveryMethod is not None:
             data["deliveryMethod"] = self.deliveryMethod
         if self.clearingCode is not None:
@@ -2503,7 +2511,7 @@ class BusinessPartnerBasicInfo(ProcountorAPIObject):
             "name": self.name,
             "billingAddress": self.billing_address,
             "invoicingInfo": self.invoicing_info,
-            "registry_info": self.registry_info,
+            "registryInfo": self.registry_info,
             "type": self.partner_type.value,
             "version": self.version,
         }
@@ -2670,21 +2678,21 @@ class BusinessPartner(ProcountorAPIObject):
     def as_dict(self) -> typing.Dict:
         data = {
             "name": self.name,
-            "partner_type": self.partner_type,
+            "type": _enum_value(self.partner_type),
         }
 
         if self.id is not None:
             data["id"] = self.id
         if self.address is not None:
-            data["address"] = self.address
+            data["address"] = self.address.as_dict()
         if self.billing_address is not None:
-            data["billingAddress"] = self.billing_address
+            data["billingAddress"] = self.billing_address.as_dict()
         if self.delivery_address is not None:
-            data["deliveryAddress"] = self.delivery_address
+            data["deliveryAddress"] = self.delivery_address.as_dict()
         if self.invoicing_info is not None:
-            data["invoicingInfo"] = self.invoicing_info
+            data["invoicingInfo"] = self.invoicing_info.as_dict()
         if self.payment_info is not None:
-            data["paymentInfo"] = self.payment_info
+            data["paymentInfo"] = self.payment_info.as_dict()
         if self.registry_info is not None:
             data["registryInfo"] = self.registry_info
         if self.version is not None:
