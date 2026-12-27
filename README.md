@@ -52,6 +52,22 @@ Notes on VAT:
   even when neither is being changed. Some existing products may be in that state. Set the
   correct `vat_status` on them before updating.
 
+### Updating a default dimension
+
+The default dimensions of products and business partners are updated one dimension at a time.
+The given items replace all current items of that dimension:
+
+```python
+p.put_business_partner_default_dimension(partner_id, DefaultDimension(id=dimension_id, items=[
+    DefaultDimensionItem(code_name="Sales", percent=Decimal("60.5")),
+    DefaultDimensionItem(code_name="Support", percent=Decimal("39.5")),
+]))
+```
+
+An empty `items` list removes the default. Otherwise Procountor rejects the update (error 400)
+unless the percents add up to exactly 100 with at most four decimals, and each `code_name` is
+an active item of the dimension, in the same letter case.
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

@@ -350,6 +350,77 @@ class ProductDefaultDimensionsTest(ClientCallTest):
                 self.assertIn(message, str(context.exception))
 
 
+class BusinessPartnerDefaultDimensionsTest(ClientCallTest):
+    PATH = "/businesspartners/34/defaults/dimensions"
+
+    def test_get_default_dimensions(self):
+        empty = {"id": 9, "name": "Henkilö", "items": []}
+        self.respond("GET", self.PATH, 200, [DEFAULT_DIMENSION_LIST_ITEM, empty])
+
+        dimensions = self.client.get_business_partner_default_dimensions(34)
+
+        self.assertEqual(self.requests[0]["method"], "GET")
+        self.assertEqual(self.requests[0]["url"], API_URL + self.PATH)
+        self.assertIsInstance(dimensions[0], DefaultDimension)
+        self.assertIsInstance(dimensions[0].items[0].percent, Decimal)
+        self.assertEqual([d.as_dict() for d in dimensions], [DEFAULT_DIMENSION_LIST_ITEM, empty])
+
+    def test_get_default_dimension(self):
+        self.respond("GET", self.PATH + "/7", 200, DEFAULT_DIMENSION)
+
+        dimension = self.client.get_business_partner_default_dimension(34, 7)
+
+        self.assertEqual(self.requests[0]["method"], "GET")
+        self.assertEqual(self.requests[0]["url"], API_URL + self.PATH + "/7")
+        self.assertEqual(dimension.as_dict(), DEFAULT_DIMENSION)
+
+    def test_put_default_dimension(self):
+        self.respond("PUT", self.PATH + "/7", 200, DEFAULT_DIMENSION)
+        dimension = DefaultDimension(id=7, items=[
+            DefaultDimensionItem(code_name="Myynti", percent=Decimal("60.5")),
+            DefaultDimensionItem(code_name="Tuotanto", percent=Decimal("39.5")),
+        ])
+
+        updated = self.client.put_business_partner_default_dimension(34, dimension)
+
+        self.assertEqual(self.requests[0]["method"], "PUT")
+        self.assertEqual(self.requests[0]["url"], API_URL + self.PATH + "/7")
+        self.assertEqual(self.requests[0]["body"], {
+            "id": 7,
+            "items": [
+                {"codeName": "Myynti", "percent": 60.5},
+                {"codeName": "Tuotanto", "percent": 39.5},
+            ],
+        })
+        self.assertEqual(updated.as_dict(), DEFAULT_DIMENSION)
+
+    def test_put_empty_items_removes_default(self):
+        self.respond("PUT", self.PATH + "/7", 200, {"id": 7, "name": "Kustannuspaikka", "items": []})
+
+        updated = self.client.put_business_partner_default_dimension(34, DefaultDimension(id=7, items=[]))
+
+        self.assertEqual(self.requests[0]["body"], {"id": 7, "items": []})
+        self.assertEqual(updated.items, [])
+
+    def test_failures(self):
+        dimension = DefaultDimension(id=7, items=[])
+        calls = (
+            (lambda: self.client.get_business_partner_default_dimensions(34),
+             "Failed to get default dimensions of business partner 34: "),
+            (lambda: self.client.get_business_partner_default_dimension(34, 7),
+             "Failed to get default dimension 7 of business partner 34: "),
+            (lambda: self.client.put_business_partner_default_dimension(34, dimension),
+             "Failed to update default dimension 7 of business partner 34: "),
+        )
+        for call, unexpected_status_message in calls:
+            for status, data, message in ((404, NOT_FOUND, "(404)"), (204, None, unexpected_status_message)):
+                with self.subTest(message=message):
+                    self.respond("GET", self.PATH, status, data)
+                    with self.assertRaises(ProcountorAPIException) as context:
+                        call()
+                    self.assertIn(message, str(context.exception))
+
+
 class ProductTest(ClientCallTest):
     def respond_products(self, *products):
         self.respond("GET", "/products", 200, {
