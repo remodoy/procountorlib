@@ -2985,7 +2985,7 @@ class Dimension(ProcountorAPIObject):
 
 class DefaultDimensionItem(ProcountorAPIObject):
     """
-    Dimension item of a product default dimension with its share in percent.
+    Dimension item of a default dimension with its share in percent.
     The item is identified by code_name; id is the id of this default
     dimension entry, not of the dimension item, and changes on every update.
     """
@@ -3037,7 +3037,8 @@ class DefaultDimensionItem(ProcountorAPIObject):
 
 class DefaultDimension(ProcountorAPIObject):
     """
-    Default dimension of a product: the dimension and its items with percents.
+    Default dimension of a product or a business partner: the dimension and
+    its items with percents.
     """
     def __init__(
         self,
@@ -6094,6 +6095,59 @@ class ProcountorAPIClient(object):
             logger.debug("Business partner %s: %s", partner_id, result.content)
             return BusinessPartner.from_dict(simplejson.loads(result.content, use_decimal=True))
         raise ProcountorAPIException("Getting business partner failed")
+
+    def get_business_partner_default_dimensions(self, partner_id: int) -> List[DefaultDimension]:
+        """
+        Get default dimensions of a business partner
+        :param partner_id: Business partner id
+        :return: list of DefaultDimension objects, also for dimensions without a default (no items)
+        """
+        response = self.get(f"/businesspartners/{partner_id}/defaults/dimensions")
+        if response.status_code != 200:
+            raise ProcountorAPIException(
+                f"Failed to get default dimensions of business partner {partner_id}: {response.content}"
+            )
+        return [DefaultDimension.from_dict(item) for item in response.json(use_decimal=True)]
+
+    def get_business_partner_default_dimension(self, partner_id: int, dimension_id: int) -> DefaultDimension:
+        """
+        Get one default dimension of a business partner
+        :param partner_id: Business partner id
+        :param dimension_id: Dimension id
+        :return: DefaultDimension object
+        """
+        response = self.get(f"/businesspartners/{partner_id}/defaults/dimensions/{dimension_id}")
+        if response.status_code != 200:
+            raise ProcountorAPIException(
+                f"Failed to get default dimension {dimension_id} of business partner {partner_id}: "
+                f"{response.content}"
+            )
+        return DefaultDimension.from_dict(response.json(use_decimal=True))
+
+    def put_business_partner_default_dimension(
+        self,
+        partner_id: int,
+        default_dimension: DefaultDimension,
+    ) -> DefaultDimension:
+        """
+        Update one default dimension of a business partner. The given items
+        replace all current items of the dimension, and an empty list removes
+        the default. Percents must add up to exactly 100 and have at most four
+        decimals. Items must be active items of the dimension.
+        :param partner_id: Business partner id
+        :param default_dimension: Default dimension to update, identified by its id
+        :return: Updated DefaultDimension object
+        """
+        response = self.put(
+            f"/businesspartners/{partner_id}/defaults/dimensions/{default_dimension.id}",
+            json=default_dimension.as_dict(),
+        )
+        if response.status_code != 200:
+            raise ProcountorAPIException(
+                f"Failed to update default dimension {default_dimension.id} of business partner {partner_id}: "
+                f"{response.content}"
+            )
+        return DefaultDimension.from_dict(response.json(use_decimal=True))
 
     def get_dimensions(self) -> List[Dimension]:
         """
