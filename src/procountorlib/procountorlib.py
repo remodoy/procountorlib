@@ -1961,8 +1961,10 @@ class InvoiceCounterParty(ProcountorAPIObject):
         address = None
         bank_account = None
         einvoice_address = None
-        if "address" in data:
-            address = EInvoiceAddress.from_dict(data["address"])
+        if not _is_empty_address(data.get("counterPartyAddress")):
+            # Not CounterPartyAddress: its mandatory fields apply to requests,
+            # and an incomplete address must not prevent fetching an invoice
+            address = InvoicePhysicalAddress.from_dict(data["counterPartyAddress"])
         if "bankAccount" in data:
             bank_account = InvoiceBankAccount.from_dict(data["bankAccount"])
         if "einvoiceAddress" in data:
