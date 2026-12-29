@@ -10,6 +10,7 @@ from procountorlib.procountorlib import (
     CounterPartyAddress,
     Country,
     Invoice,
+    InvoiceCounterParty,
     InvoicePhysicalAddress,
     InvoiceType,
     ProcountorAPIClient,
@@ -154,6 +155,43 @@ class CounterPartyAddressTest(unittest.TestCase):
         data = {key: value for key, value in COMPLETE_ADDRESS.items() if key != "name"}
         with self.assertRaises(ProcountorAPIValidationError):
             CounterPartyAddress.from_dict(data)
+
+
+class InvoiceCounterPartyTest(unittest.TestCase):
+    def test_complete_address_round_trip(self):
+        data = {
+            "contactPersonName": "Maija Meikäläinen",
+            "identifier": "1234567-1",
+            "taxCode": "FI12345671",
+            "counterPartyAddress": copy.deepcopy(COMPLETE_ADDRESS),
+        }
+        invoice = Invoice.from_dict(invoice_data(counterParty=copy.deepcopy(data)))
+        address = invoice.counter_party.address
+        self.assertIsInstance(address, InvoicePhysicalAddress)
+        self.assertEqual(address.name, "Asiakas Oy")
+        self.assertEqual(address.country, Country.FINLAND)
+        self.assertEqual(invoice.as_dict()["counterParty"], data)
+
+    def test_missing_address(self):
+        invoice = Invoice.from_dict(invoice_data(counterParty={"identifier": "1234567-1"}))
+        self.assertEqual(invoice.counter_party.business_id, "1234567-1")
+        self.assertIsNone(invoice.counter_party.address)
+        self.assertNotIn("counterPartyAddress", invoice.as_dict()["counterParty"])
+
+    def test_empty_address(self):
+        all_null = {key: None for key in COMPLETE_ADDRESS}
+        for empty in ({}, None, all_null, {"name": ""}):
+            with self.subTest(empty=empty):
+                counter_party = InvoiceCounterParty.from_dict({"counterPartyAddress": empty})
+                self.assertIsNone(counter_party.address)
+                self.assertNotIn("counterPartyAddress", counter_party.as_dict())
+
+    def test_incomplete_address(self):
+        # Fields mandatory in a request may be missing from a fetched invoice
+        for address in ({"name": "Asiakas Oy"}, {"street": "Katu 1", "city": "Helsinki"}):
+            with self.subTest(address=address):
+                counter_party = InvoiceCounterParty.from_dict({"counterPartyAddress": address})
+                self.assertEqual(counter_party.as_dict()["counterPartyAddress"], address)
 
 
 class InvoiceTest(unittest.TestCase):
