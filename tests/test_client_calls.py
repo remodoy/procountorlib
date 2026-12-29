@@ -3,6 +3,7 @@ import logging
 import socket
 import threading
 import unittest
+from datetime import date
 from decimal import Decimal
 from unittest import mock
 
@@ -16,10 +17,14 @@ from procountorlib.procountorlib import (
     BankAccountAliasType,
     BankAccountStatus,
     CheckingEvent,
+    CirculationSettings,
     CompanyBankAccountBasicInfo,
     Currency,
     DefaultDimension,
     DefaultDimensionItem,
+    Invoice,
+    InvoiceApprovalInformation,
+    InvoiceCheckerInformation,
     InvoiceLanguage,
     ProcountorAPIClient,
     ProcountorAPIException,
@@ -90,6 +95,37 @@ PRODUCT = {
 TRAVEL_PRODUCT = dict(
     PRODUCT, id=13, type="TRAVEL", startDate="2026-01-01", endDate="2026-12-31", bookkeepingAccount="7800",
 )
+
+PURCHASE_INVOICE = {
+    "id": 55,
+    "type": "PURCHASE_INVOICE",
+    "status": "UNFINISHED",
+    "date": "2026-12-12",
+    "invoiceRows": [],
+    "vatStatus": 1,
+    "invoiceChannel": "EMAIL",
+    "discountPercent": 0,
+    "paymentInfo": {
+        "paymentMethod": "BANK_TRANSFER",
+        "currency": "EUR",
+        "dueDate": "2026-12-26",
+        "currencyRate": 1,
+        "bankAccount": {"accountNumber": "FI2112345600000785"},
+    },
+    "extraInfo": {"accountingByRow": True, "unitPricesIncludeVat": False},
+}
+
+CIRCULATION_SETTINGS = {
+    "useForPurchaseInvoices": True,
+    "useForTravelAndExpenseInvoices": False,
+    "maxVerifiers": 9,
+    "maxAcceptors": 8,
+    "verifiers": [
+        {"userId": 1, "firstname": "Testi", "surname": "Tarkastaja", "orderNo": 1},
+        {"userId": 2, "firstname": "Toinen", "surname": "Tarkastaja", "orderNo": 2},
+    ],
+    "acceptors": [{"userId": 3, "firstname": "Testi", "surname": "Hyväksyjä", "orderNo": 1}],
+}
 
 PRODUCT_GROUP = {"id": 5, "name": "Palvelut", "type": "SALES"}
 
@@ -257,6 +293,147 @@ class CheckingEventTest(unittest.TestCase):
     def test_round_trip(self):
         self.assertEqual(CheckingEvent.from_dict({"comment": "OK"}).as_dict(), {"comment": "OK"})
         self.assertEqual(CheckingEvent().as_dict(), {})
+
+
+class InvoiceApprovalInformationTest(ClientCallTest):
+    def post(self, approval_information):
+        invoice = Invoice.from_dict(PURCHASE_INVOICE)
+        invoice.approval_information = approval_information
+        self.respond("POST", "/invoices", 200, PURCHASE_INVOICE)
+        self.client.post_invoice(invoice)
+        return self.requests[-1]["body"]
+
+    def test_post_sends_checkers(self):
+        body = self.post(InvoiceApprovalInformation(
+            verifiers=[InvoiceCheckerInformation(user_id=1)],
+            acceptors=[InvoiceCheckerInformation(user_id=2)],
+        ))
+        self.assertEqual(body["invoiceApprovalInformation"], {
+            "verifiers": [{"userId": 1}],
+            "acceptors": [{"userId": 2}],
+        })
+
+    def test_missing_checkers_are_not_sent(self):
+        for approval_information in (None, InvoiceApprovalInformation()):
+            with self.subTest(approval_information=approval_information):
+                self.assertNotIn("invoiceApprovalInformation", self.post(approval_information))
+
+    def test_missing_and_empty_list_differ(self):
+        body = self.post(InvoiceApprovalInformation(verifiers=[InvoiceCheckerInformation(user_id=1)]))
+        self.assertEqual(body["invoiceApprovalInformation"], {"verifiers": [{"userId": 1}]})
+        body = self.post(InvoiceApprovalInformation(verifiers=[]))
+        self.assertEqual(body["invoiceApprovalInformation"], {"verifiers": []})
+
+    def test_get_invoice(self):
+        self.respond("GET", "/invoices/55", 200, dict(PURCHASE_INVOICE, invoiceApprovalInformation={
+            "verifiers": [{"userId": 1, "substituteUserId": 4, "eventPerformed": "2026-12-13"}],
+            "acceptors": [{"userId": 2}],
+        }))
+
+        invoice = self.client.get_invoice(55)
+
+        verifier = invoice.approval_information.verifiers[0]
+        self.assertEqual(verifier.user_id, 1)
+        self.assertEqual(verifier.substitute_user_id, 4)
+        self.assertEqual(verifier.event_performed, date(2026, 12, 13))
+        acceptor = invoice.approval_information.acceptors[0]
+        self.assertEqual(acceptor.user_id, 2)
+        self.assertIsNone(acceptor.substitute_user_id)
+        self.assertIsNone(acceptor.event_performed)
+        # Read-only fields are not sent back
+        self.assertEqual(invoice.as_dict()["invoiceApprovalInformation"], {
+            "verifiers": [{"userId": 1}],
+            "acceptors": [{"userId": 2}],
+        })
+
+    def test_get_invoice_without_checkers(self):
+        for extra in ({}, {"invoiceApprovalInformation": None}):
+            with self.subTest(extra=extra):
+                self.respond("GET", "/invoices/55", 200, dict(PURCHASE_INVOICE, **extra))
+                self.assertIsNone(self.client.get_invoice(55).approval_information)
+
+
+class CirculationSettingsTest(ClientCallTest):
+    PATH = "/company/invoicecirculation/settings"
+
+    def test_get(self):
+        # Settings that the library does not support are ignored
+        self.respond("GET", self.PATH, 200, dict(CIRCULATION_SETTINGS, reminderInterval="ONLY_ONCE"))
+
+        settings = self.client.get_invoice_circulation_settings()
+
+        self.assertEqual(self.requests[0]["method"], "GET")
+        self.assertEqual(self.requests[0]["url"], API_URL + self.PATH)
+        self.assertIsInstance(settings, CirculationSettings)
+        self.assertIs(settings.use_for_purchase_invoices, True)
+        self.assertIs(settings.use_for_travel_and_expense_invoices, False)
+        self.assertEqual([v.user_id for v in settings.verifiers], [1, 2])
+        self.assertEqual(settings.acceptors[0].surname, "Hyväksyjä")
+        self.assertEqual(settings.as_dict(), CIRCULATION_SETTINGS)
+
+    def test_get_without_users(self):
+        self.respond("GET", self.PATH, 200, {"useForPurchaseInvoices": False})
+        settings = self.client.get_invoice_circulation_settings()
+        self.assertEqual(settings.verifiers, [])
+        self.assertEqual(settings.acceptors, [])
+
+    def test_failures(self):
+        for status, data, message in (
+            (403, FORBIDDEN, "(403)"),
+            (204, None, "Failed to get invoice circulation settings: "),
+        ):
+            with self.subTest(status=status):
+                self.respond("GET", self.PATH, status, data)
+                with self.assertRaises(ProcountorAPIException) as context:
+                    self.client.get_invoice_circulation_settings()
+                self.assertIn(message, str(context.exception))
+
+
+class VerifierListTest(ClientCallTest):
+    PATH = "/company/invoicecirculation/verifierlists"
+
+    def test_get_lists(self):
+        data = [
+            {"id": 5, "name": "Tarkastajat", "verifiers": [1, 2], "acceptors": [3]},
+            {"id": 6, "name": "Tyhjä", "verifiers": [], "acceptors": []},
+        ]
+        self.respond("GET", self.PATH, 200, data)
+
+        lists = self.client.get_verifier_lists()
+
+        self.assertEqual(self.requests[0]["method"], "GET")
+        self.assertEqual(self.requests[0]["url"], API_URL + self.PATH)
+        self.assertEqual(lists[0].verifiers, [1, 2])
+        self.assertEqual([item.as_dict() for item in lists], data)
+
+    def test_get_list(self):
+        data = {
+            "id": 5,
+            "name": "Tarkastajat",
+            "verifiers": CIRCULATION_SETTINGS["verifiers"],
+            "acceptors": CIRCULATION_SETTINGS["acceptors"],
+        }
+        self.respond("GET", self.PATH + "/5", 200, data)
+
+        verifier_list = self.client.get_verifier_list(5)
+
+        self.assertEqual(self.requests[0]["method"], "GET")
+        self.assertEqual(self.requests[0]["url"], API_URL + self.PATH + "/5")
+        self.assertEqual(verifier_list.verifiers[1].firstname, "Toinen")
+        self.assertEqual(verifier_list.as_dict(), data)
+
+    def test_failures(self):
+        calls = (
+            (self.client.get_verifier_lists, "Failed to get verifier lists: "),
+            (lambda: self.client.get_verifier_list(5), "Failed to get verifier list 5: "),
+        )
+        for call, unexpected_status_message in calls:
+            for status, data, message in ((404, NOT_FOUND, "(404)"), (204, None, unexpected_status_message)):
+                with self.subTest(message=message):
+                    self.respond("GET", self.PATH, status, data)
+                    with self.assertRaises(ProcountorAPIException) as context:
+                        call()
+                    self.assertIn(message, str(context.exception))
 
 
 class ProductDefaultDimensionsTest(ClientCallTest):
