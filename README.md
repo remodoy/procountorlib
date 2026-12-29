@@ -68,6 +68,34 @@ An empty `items` list removes the default. Otherwise Procountor rejects the upda
 unless the percents add up to exactly 100 with at most four decimals, and each `code_name` is
 an active item of the dimension, in the same letter case.
 
+### Selecting the verifiers and acceptors of an invoice
+
+Purchase, travel and expense invoices can be given verifiers and acceptors when they are created:
+
+```python
+invoice.approval_information = InvoiceApprovalInformation(
+    verifiers=[InvoiceCheckerInformation(user_id=verifier_id)],
+    acceptors=[InvoiceCheckerInformation(user_id=acceptor_id)],
+)
+p.post_invoice(invoice)
+```
+
+If `approval_information` is `None`, Procountor sets the users of the company's default circulation
+on the invoice. If only `verifiers` or only `acceptors` is given, the other one is left empty and does
+not get the default. A fetched invoice has the verifiers and acceptors that
+Procountor returned, and they are sent along if it is posted as a new invoice.
+
+`get_invoice_circulation_settings` returns the users of the company's default circulation. Other
+users who have the right to verify or approve invoices are not included. To offer more users for
+selection, add them to a verifier list in Procountor and fetch the list:
+
+```python
+for item in p.get_verifier_lists():
+    verifier_list = p.get_verifier_list(item.id)
+    for verifier in verifier_list.verifiers:
+        print(verifier.user_id, verifier.firstname, verifier.surname)
+```
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

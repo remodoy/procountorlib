@@ -2311,6 +2311,225 @@ class ExtraInfo(ProcountorAPIObject):
         )
 
 
+class InvoiceCheckerInformation(ProcountorAPIObject):
+    """
+    Verifier or acceptor of an invoice. Only user_id can be set, Procountor
+    fills in the active substitute and the date of the verification or approval.
+    """
+    def __init__(
+        self,
+        user_id: int,
+        substitute_user_id: Optional[int] = None,
+        event_performed: Optional[date] = None,
+    ):
+        self.user_id = user_id
+        self.substitute_user_id = substitute_user_id
+        self.event_performed = event_performed
+
+    def as_dict(self) -> typing.Dict:
+        # The other fields are read-only in the API
+        return {"userId": self.user_id}
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, typing.Any]) -> "InvoiceCheckerInformation":
+        event_performed = None
+        if data.get("eventPerformed"):
+            event_performed = datetime.strptime(data["eventPerformed"], "%Y-%m-%d").date()
+        return cls(
+            user_id=data["userId"],
+            substitute_user_id=data.get("substituteUserId"),
+            event_performed=event_performed,
+        )
+
+
+class InvoiceApprovalInformation(ProcountorAPIObject):
+    """
+    Verifiers and acceptors of a purchase, travel or expense invoice.
+    A list that is None is left out of the request, an empty list is sent.
+    """
+    def __init__(
+        self,
+        verifiers: Optional[List[InvoiceCheckerInformation]] = None,
+        acceptors: Optional[List[InvoiceCheckerInformation]] = None,
+    ):
+        self.verifiers = verifiers
+        self.acceptors = acceptors
+
+    def as_dict(self) -> typing.Dict:
+        data = {}
+        if self.verifiers is not None:
+            data["verifiers"] = [checker.as_dict() for checker in self.verifiers]
+        if self.acceptors is not None:
+            data["acceptors"] = [checker.as_dict() for checker in self.acceptors]
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, typing.Any]) -> "InvoiceApprovalInformation":
+        verifiers = data.get("verifiers")
+        acceptors = data.get("acceptors")
+        if verifiers is not None:
+            verifiers = [InvoiceCheckerInformation.from_dict(item) for item in verifiers]
+        if acceptors is not None:
+            acceptors = [InvoiceCheckerInformation.from_dict(item) for item in acceptors]
+        return cls(verifiers=verifiers, acceptors=acceptors)
+
+
+class Verifier(ProcountorAPIObject):
+    """
+    User in the verifiers or acceptors of the invoice circulation settings or a verifier list.
+    """
+    def __init__(
+        self,
+        user_id: int,
+        firstname: Optional[str] = None,
+        surname: Optional[str] = None,
+        order_no: Optional[int] = None,
+    ):
+        self.user_id = user_id
+        self.firstname = firstname
+        self.surname = surname
+        self.order_no = order_no
+
+    def as_dict(self) -> typing.Dict:
+        data = {"userId": self.user_id}
+        if self.firstname is not None:
+            data["firstname"] = self.firstname
+        if self.surname is not None:
+            data["surname"] = self.surname
+        if self.order_no is not None:
+            data["orderNo"] = self.order_no
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, typing.Any]) -> "Verifier":
+        return cls(
+            user_id=data["userId"],
+            firstname=data.get("firstname"),
+            surname=data.get("surname"),
+            order_no=data.get("orderNo"),
+        )
+
+
+class CirculationSettings(ProcountorAPIObject):
+    """
+    Invoice circulation settings of the company. Verifiers and acceptors are
+    the users of the default circulation, not all users who could be selected.
+    """
+    def __init__(
+        self,
+        use_for_purchase_invoices: Optional[bool] = None,
+        use_for_travel_and_expense_invoices: Optional[bool] = None,
+        max_verifiers: Optional[int] = None,
+        max_acceptors: Optional[int] = None,
+        verifiers: Optional[List[Verifier]] = None,
+        acceptors: Optional[List[Verifier]] = None,
+    ):
+        self.use_for_purchase_invoices = use_for_purchase_invoices
+        self.use_for_travel_and_expense_invoices = use_for_travel_and_expense_invoices
+        self.max_verifiers = max_verifiers
+        self.max_acceptors = max_acceptors
+        self.verifiers = verifiers or []
+        self.acceptors = acceptors or []
+
+    def as_dict(self) -> typing.Dict:
+        data = {
+            "verifiers": [verifier.as_dict() for verifier in self.verifiers],
+            "acceptors": [acceptor.as_dict() for acceptor in self.acceptors],
+        }
+        if self.use_for_purchase_invoices is not None:
+            data["useForPurchaseInvoices"] = self.use_for_purchase_invoices
+        if self.use_for_travel_and_expense_invoices is not None:
+            data["useForTravelAndExpenseInvoices"] = self.use_for_travel_and_expense_invoices
+        if self.max_verifiers is not None:
+            data["maxVerifiers"] = self.max_verifiers
+        if self.max_acceptors is not None:
+            data["maxAcceptors"] = self.max_acceptors
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, typing.Any]) -> "CirculationSettings":
+        return cls(
+            use_for_purchase_invoices=data.get("useForPurchaseInvoices"),
+            use_for_travel_and_expense_invoices=data.get("useForTravelAndExpenseInvoices"),
+            max_verifiers=data.get("maxVerifiers"),
+            max_acceptors=data.get("maxAcceptors"),
+            verifiers=[Verifier.from_dict(item) for item in data.get("verifiers") or []],
+            acceptors=[Verifier.from_dict(item) for item in data.get("acceptors") or []],
+        )
+
+
+class VerifierListBasic(ProcountorAPIObject):
+    """
+    Basic information of a verifier list. Verifiers and acceptors are user ids.
+    """
+    def __init__(
+        self,
+        id: int,
+        name: Optional[str] = None,
+        verifiers: Optional[List[int]] = None,
+        acceptors: Optional[List[int]] = None,
+    ):
+        self.id = id
+        self.name = name
+        self.verifiers = verifiers or []
+        self.acceptors = acceptors or []
+
+    def as_dict(self) -> typing.Dict:
+        data = {
+            "id": self.id,
+            "verifiers": list(self.verifiers),
+            "acceptors": list(self.acceptors),
+        }
+        if self.name is not None:
+            data["name"] = self.name
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, typing.Any]) -> "VerifierListBasic":
+        return cls(
+            id=data["id"],
+            name=data.get("name"),
+            verifiers=data.get("verifiers"),
+            acceptors=data.get("acceptors"),
+        )
+
+
+class VerifierList(ProcountorAPIObject):
+    """
+    Verifier list with the names of its verifiers and acceptors.
+    """
+    def __init__(
+        self,
+        id: int,
+        name: Optional[str] = None,
+        verifiers: Optional[List[Verifier]] = None,
+        acceptors: Optional[List[Verifier]] = None,
+    ):
+        self.id = id
+        self.name = name
+        self.verifiers = verifiers or []
+        self.acceptors = acceptors or []
+
+    def as_dict(self) -> typing.Dict:
+        data = {
+            "id": self.id,
+            "verifiers": [verifier.as_dict() for verifier in self.verifiers],
+            "acceptors": [acceptor.as_dict() for acceptor in self.acceptors],
+        }
+        if self.name is not None:
+            data["name"] = self.name
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, typing.Any]) -> "VerifierList":
+        return cls(
+            id=data["id"],
+            name=data.get("name"),
+            verifiers=[Verifier.from_dict(item) for item in data.get("verifiers") or []],
+            acceptors=[Verifier.from_dict(item) for item in data.get("acceptors") or []],
+        )
+
+
 class Invoice(ProcountorAPIObject):
     def __init__(
         self,
@@ -2335,7 +2554,8 @@ class Invoice(ProcountorAPIObject):
         notes: str = None,
         language: InvoiceLanguage = None,
         id: int = None,
-        ledger_receipt_id: int = None
+        ledger_receipt_id: int = None,
+        approval_information: Optional[InvoiceApprovalInformation] = None,
     ):
         self.id = id
         self.partner_id = partner_id
@@ -2390,6 +2610,7 @@ class Invoice(ProcountorAPIObject):
                 "Invalid language type: {}".format(self.language)
             )
         self.ledger_receipt_id = ledger_receipt_id
+        self.approval_information = approval_information
 
     def as_dict(self) -> Dict:
         data = {
@@ -2428,6 +2649,10 @@ class Invoice(ProcountorAPIObject):
             data["notes"] = self.notes
         if self.language:
             data["language"] = self.language.value
+        if self.approval_information is not None:
+            approval_information = self.approval_information.as_dict()
+            if approval_information:
+                data["invoiceApprovalInformation"] = approval_information
         return data
 
     @classmethod
@@ -2438,6 +2663,7 @@ class Invoice(ProcountorAPIObject):
         counter_party = None
         delivery_address = None
         language = None
+        approval_information = None
         if "paymentInfo" in data:
             payment_info = InvoicePaymentInfo.from_dict(data["paymentInfo"])
         if "extraInfo" in data:
@@ -2450,6 +2676,8 @@ class Invoice(ProcountorAPIObject):
             delivery_address = InvoicePhysicalAddress.from_dict(data["deliveryAddress"])
         if data.get("language") is not None:
             language = InvoiceLanguage(data["language"])
+        if data.get("invoiceApprovalInformation") is not None:
+            approval_information = InvoiceApprovalInformation.from_dict(data["invoiceApprovalInformation"])
         return cls(
             id=data["id"],
             invoice_type=InvoiceType(data["type"]),
@@ -2473,6 +2701,7 @@ class Invoice(ProcountorAPIObject):
             notes=data.get("notes", None),
             language=language,
             ledger_receipt_id=data.get("ledgerReceiptId", None),
+            approval_information=approval_information,
         )
 
 
@@ -5789,6 +6018,37 @@ class ProcountorAPIClient(object):
                     continue
                 return period
         return None
+
+    def get_invoice_circulation_settings(self) -> CirculationSettings:
+        """
+        Get invoice circulation settings of the company
+        :return: CirculationSettings object
+        """
+        response = self.get("/company/invoicecirculation/settings")
+        if response.status_code != 200:
+            raise ProcountorAPIException(f"Failed to get invoice circulation settings: {response.content}")
+        return CirculationSettings.from_dict(response.json())
+
+    def get_verifier_lists(self) -> List[VerifierListBasic]:
+        """
+        Get verifier lists of the company, with user ids only
+        :return: list of VerifierListBasic objects
+        """
+        response = self.get("/company/invoicecirculation/verifierlists")
+        if response.status_code != 200:
+            raise ProcountorAPIException(f"Failed to get verifier lists: {response.content}")
+        return [VerifierListBasic.from_dict(item) for item in response.json()]
+
+    def get_verifier_list(self, verifier_list_id: int) -> VerifierList:
+        """
+        Get one verifier list with the names of its users
+        :param verifier_list_id: Verifier list id
+        :return: VerifierList object
+        """
+        response = self.get(f"/company/invoicecirculation/verifierlists/{verifier_list_id}")
+        if response.status_code != 200:
+            raise ProcountorAPIException(f"Failed to get verifier list {verifier_list_id}: {response.content}")
+        return VerifierList.from_dict(response.json())
 
     def send_to_circulation(
         self,
